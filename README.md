@@ -129,10 +129,10 @@
    - Responsive layout for desktop, tablet and phone.
 
    ### Email notifications (Resend) and the new-lead bell
-   - **Login email:** the first successful dashboard login of each day, per admin, sends one email (time, device, IP) to that admin.
+   - **Login and logout emails:** every dashboard sign-in sends one email (time, device, IP), and every sign-out sends one too. They are keyed by the Supabase session, so page refreshes never resend them. Sign-outs are stored as `kind = login` with `payload.event = logout`, so no extra migration is needed.
    - **First lead of the day:** one email to the lead recipients.
    - **Unviewed leads:** when 5 new leads are waiting since the dashboard was last opened, one email; then one more for every additional lead (6, 7, 8...). Opening the dashboard resets only this counter (lead statuses are untouched); new leads then start a fresh count. An email still waiting to be sent when the dashboard is opened is skipped.
-   - "Each day" is a calendar day in `NOTIFY_TIMEZONE` (Asia/Kolkata). All notification emails go to `NOTIFY_EMAIL_TO` when it is set (read live from `.env`, so changing it needs no restart); otherwise lead emails go to every active admin and the login email to the admin who logged in. Phone numbers are masked in emails.
+   - "Each day" is a calendar day in `NOTIFY_TIMEZONE` (Asia/Kolkata). All notification emails go to `NOTIFY_EMAIL_TO` when it is set (read live from `.env`, so changing it needs no restart); otherwise lead emails go to every active admin and login/logout emails to that admin. Phone numbers are masked in emails.
    - **No duplicates:** each email has a unique key in `email_notifications` (`login:<admin>:<day>`, `first_lead:<day>`, `unviewed:<round>:<count>`); the ARQ job ID is the notification ID; Resend gets the same key as its `Idempotency-Key`; a lead is counted once (`notification_counted_leads`); counting and resetting run under a row lock in Postgres (`count_new_lead`, `mark_leads_viewed`).
    - **Retries:** the ARQ job `send_email_notification` retries 429/5xx/network errors with backoff (5 s, 10 s, 20 s... up to `EMAIL_MAX_TRIES`). Other errors (e.g. unverified sender) are marked `failed` with the reason. Each email is rendered once and stored, so retries send identical content. History and status (`pending`, `sent`, `failed`, `skipped`) are in `email_notifications`.
    - **Dashboard bell:** a red count badge with a pulse, and an Instagram-style bubble (message icon + number) that pops in under the bell when new leads are waiting. Opening the dashboard (or returning to its tab) shows how many came in meanwhile; clicking the bell clears it. Refreshes every 30 s.
@@ -237,7 +237,8 @@
    | PATCH | `/api/v1/admin/followups/{id}` | admin | Complete, cancel, reschedule |
    | GET | `/api/v1/admin/notifications` | admin | Latest lead activity and `unviewed_count` |
    | POST | `/api/v1/admin/notifications/seen` | admin | Dashboard opened: reset the unviewed-lead counter, returns `new_leads` |
-   | POST | `/api/v1/admin/session/login` | admin | After login: first call of the day sends the login email |
+   | POST | `/api/v1/admin/session/login` | admin | After sign-in: one login email per session |
+   | POST | `/api/v1/admin/session/logout` | admin | Before sign-out: one logout email per session |
    | POST | `/api/v1/chat` | **none** | Test the sales agent without WhatsApp |
    | POST | `/api/v1/products/search` | **none** | Product vector search |
    | POST | `/api/v1/products/ask` | **none** | Product question answered by Gemini |

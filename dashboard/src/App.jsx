@@ -56,7 +56,7 @@ function ProtectedApp() {
           verifiedUser.current = currentSession.user?.id;
           setAuthorized(true);
 
-          // Login email: the server sends one per admin per day.
+          // Login email: one per sign-in (refreshes don't resend).
           api.recordLogin(currentSession.access_token).catch(() => {});
         }
       } catch (error) {
@@ -86,6 +86,14 @@ function ProtectedApp() {
   }, []);
 
   async function logout() {
+    // Logout email, sent while the token is still valid. Never let it
+    // block or delay signing out for more than 3 seconds.
+    if (session?.access_token) {
+      await Promise.race([
+        api.recordLogout(session.access_token).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
     verifiedUser.current = null;
     clearCache();
     await supabase.auth.signOut();

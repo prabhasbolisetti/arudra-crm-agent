@@ -83,9 +83,11 @@ export const api = {
   notifications: (token) =>
     request("/api/v1/admin/notifications", token),
 
-  // First call of the day per admin sends the login email (server-side).
+  // One login / logout email per sign-in session (server-side).
   recordLogin: (token) =>
     request("/api/v1/admin/session/login", token, { method: "POST" }),
+  recordLogout: (token) =>
+    request("/api/v1/admin/session/logout", token, { method: "POST" }),
 
   // The dashboard was opened: resets the unviewed-lead counter and
   // returns how many new leads were waiting.

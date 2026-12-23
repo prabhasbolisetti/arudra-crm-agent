@@ -1,6 +1,8 @@
 
 import asyncio
+import base64
 import hashlib
+import json
 import logging
 import time
 from datetime import datetime, timezone
@@ -799,12 +801,24 @@ async def update_followup(
     return {"followup": updated}
 
 
-@router.post("/session/login")
-async def record_admin_login(request: Request, admin=Depends(require_admin)):
+def session_id_from_token(token: str) -> str:
     """
-    Called by the dashboard after a successful login. The first call of
-    each day per admin queues one login email; later calls do nothing.
+    The Supabase session id ("session_id" claim) of an access token that
+    require_admin has already verified. It stays the same across token
+    refreshes, so it identifies one sign-in. Falls back to a token hash.
     """
+
+    try:
+        part = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        if claims.get("session_id"):
+            return str(claims["session_id"])
+    except Exception:
+        pass
+    return hashlib.sha256(token.encode()).hexdigest()[:32]
+
+
+async def _record_session_event(request, admin, credentials, event):
 
     forwarded = request.headers.get("x-forwarded-for", "")
     ip = forwarded.split(",")[0].strip() or (
@@ -815,14 +829,42 @@ async def record_admin_login(request: Request, admin=Depends(require_admin)):
         queued = await notify_admin_login(
             request.app.state.redis,
             admin,
+            session_id=session_id_from_token(credentials.credentials),
             ip=ip,
             user_agent=request.headers.get("user-agent"),
+            event=event,
         )
     except Exception:
-        logger.exception("Login notification failed")
+        logger.exception("%s notification failed", event.title())
         queued = None
 
     return {"email_queued": bool(queued)}
+
+
+@router.post("/session/login")
+async def record_admin_login(
+    request: Request,
+    admin=Depends(require_admin),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+):
+    """
+    Called by the dashboard after sign-in is verified. Queues one login
+    email per sign-in session; page refreshes of the same session do
+    nothing.
+    """
+
+    return await _record_session_event(request, admin, credentials, "login")
+
+
+@router.post("/session/logout")
+async def record_admin_logout(
+    request: Request,
+    admin=Depends(require_admin),
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+):
+    """Called by the dashboard just before sign-out: one email per session."""
+
+    return await _record_session_event(request, admin, credentials, "logout")
 
 
 @router.post("/notifications/seen")

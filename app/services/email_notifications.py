@@ -186,23 +186,32 @@ async def queue_email(
 async def notify_admin_login(
     redis: ArqRedis,
     admin: dict,
+    session_id: str | None = None,
     ip: str | None = None,
     user_agent: str | None = None,
+    event: str = "login",
 ) -> str | None:
-    """One email for an admin's first successful login of the day."""
+    """
+    One email per sign-in (event="login") and per sign-out
+    (event="logout"). Keyed by the Supabase session, so page refreshes
+    and token refreshes of the same session never send it twice.
+    Sign-outs are stored with kind "login" and payload.event "logout".
+    """
 
-    if not admin.get("email"):
+    if not admin.get("email") or event not in ("login", "logout"):
         return None
 
     now = datetime.now(timezone.utc)
+    session = session_id or local_day(now)
 
     return await queue_email(
         redis,
         kind="login",
-        dedupe_key=f"login:{admin['id']}:{local_day(now)}",
+        dedupe_key=f"{event}:{admin['id']}:{session}",
         # NOTIFY_EMAIL_TO when set, otherwise the admin who logged in.
         recipients=configured_recipients() or [admin["email"]],
         payload={
+            "event": event,
             "email": admin["email"],
             "at": now.isoformat(),
             "ip": (ip or "")[:64],
@@ -379,8 +388,10 @@ def render_email(kind: str, payload: dict) -> dict:
         when = _local_time(payload["at"])
         email = payload.get("email") or "An admin"
         device = payload.get("user_agent") or "Unknown device"
+        logout = payload.get("event") == "logout"
+        action = "signed out of" if logout else "signed in to"
         intro = (
-            f"<strong>{html.escape(email)}</strong> signed in to the CRM "
+            f"<strong>{html.escape(email)}</strong> {action} the CRM "
             f"dashboard on {html.escape(when)}."
         )
         rows = (
@@ -390,11 +401,14 @@ def render_email(kind: str, payload: dict) -> dict:
             + "</p><p style=\"margin:12px 0 0;font-size:13px;color:#6b7280\">"
             "If this was not you, change your password right away.</p>"
         )
+        title = "Signed out" if logout else "New login"
         return {
-            "subject": f"New login to {BRAND}",
-            "html": _layout("New login", intro, rows, "Open dashboard", dashboard),
+            "subject": (
+                f"Signed out of {BRAND}" if logout else f"New login to {BRAND}"
+            ),
+            "html": _layout(title, intro, rows, "Open dashboard", dashboard),
             "text": (
-                f"{email} signed in to the {BRAND} dashboard on {when}.\n"
+                f"{email} {action} the {BRAND} dashboard on {when}.\n"
                 f"Device: {device}\n"
                 "If this was not you, change your password right away.\n"
                 f"{dashboard}"

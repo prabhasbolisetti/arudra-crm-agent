@@ -153,15 +153,31 @@ async def queued(redis):
 ADMIN = {"id": "admin-1", "email": "Owner@Example.com"}
 
 
-async def test_login_email_once_per_day(db, redis):
-    first = await notes.notify_admin_login(redis, ADMIN, ip="1.2.3.4")
-    again = await notes.notify_admin_login(redis, ADMIN)
+async def test_login_email_once_per_session(db, redis):
+    first = await notes.notify_admin_login(redis, ADMIN, "sess-1", ip="1.2.3.4")
+    refresh = await notes.notify_admin_login(redis, ADMIN, "sess-1")
+    new_login = await notes.notify_admin_login(redis, ADMIN, "sess-2")
+
+    assert first and new_login and refresh is None
+    emails = db.emails("login")
+    assert len(emails) == 2
+    assert emails[0]["recipients"] == ["owner@example.com"]
+    assert emails[0]["dedupe_key"] == "login:admin-1:sess-1"
+    assert await queued(redis) == 2
+
+
+async def test_logout_email_once_per_session(db, redis):
+    first = await notes.notify_admin_login(redis, ADMIN, "sess-1", event="logout")
+    again = await notes.notify_admin_login(redis, ADMIN, "sess-1", event="logout")
 
     assert first and again is None
     [email] = db.emails("login")
-    assert email["recipients"] == ["owner@example.com"]
-    assert email["dedupe_key"] == f"login:admin-1:{notes.local_day()}"
-    assert await queued(redis) == 1
+    assert email["dedupe_key"] == "logout:admin-1:sess-1"
+    assert email["payload"]["event"] == "logout"
+
+    rendered = notes.render_email("login", email["payload"])
+    assert rendered["subject"].startswith("Signed out of")
+    assert "signed out of" in rendered["text"]
 
 
 async def test_notify_email_to_receives_every_email(db, redis, monkeypatch):
