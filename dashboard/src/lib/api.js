@@ -28,7 +28,45 @@ async function request(path, token, options = {}) {
   return data;
 }
 
+// Download a file (e.g. the leads Excel sheet) and save it in the browser.
+async function download(path, token, fallbackName) {
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new Error("Cannot reach the CRM server. Check that the backend is running.");
+  }
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.detail || `Download failed: ${response.status}`);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const name = disposition.match(/filename="([^"]+)"/)?.[1] || fallbackName;
+
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const api = {
+  // scope: "all" or "today"
+  exportLeads: (token, scope) =>
+    download(
+      `/api/v1/admin/leads/export?scope=${scope}`,
+      token,
+      `arudra-leads-${scope}.xlsx`,
+    ),
+
   me: (token) => request("/api/v1/admin/me", token),
 
   dashboard: (token) => request("/api/v1/admin/dashboard", token),

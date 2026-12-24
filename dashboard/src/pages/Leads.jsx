@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
+import ExportLeads from "../components/ExportLeads";
 import { clearCache, useApi } from "../lib/useApi";
 import {
   capitalize, customerName, dayGroup, hasName, initials, lastActivity, money,
@@ -478,14 +479,17 @@ export default function Leads({ session, mode = "leads" }) {
             ? `Loading ${config.noun}...`
             : `${leads.length} of ${total} ${config.noun}${filtered ? " match your filters" : ""}`}
         </p>
-        <button
-          className="secondary-button"
-          onClick={refresh}
-          disabled={leadsRequest.refreshing}
-        >
-          <RefreshCw size={15} className={leadsRequest.refreshing ? "spin" : ""} />
-          Refresh
-        </button>
+        <div className="toolbar-actions">
+          <ExportLeads token={token} />
+          <button
+            className="secondary-button"
+            onClick={refresh}
+            disabled={leadsRequest.refreshing}
+          >
+            <RefreshCw size={15} className={leadsRequest.refreshing ? "spin" : ""} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       <section className="panel">

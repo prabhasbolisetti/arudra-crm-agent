@@ -61,6 +61,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # The Excel download reads its file name from this header.
+    expose_headers=["Content-Disposition"],
 )
 
 

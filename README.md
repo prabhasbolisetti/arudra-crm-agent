@@ -139,6 +139,11 @@
    - **Dashboard bell:** a red count badge with a pulse, and an Instagram-style bubble (message icon + number) that pops in under the bell when new leads are waiting. Opening the dashboard (or returning to its tab) shows how many came in meanwhile; clicking the bell clears it. Refreshes every 30 s.
    - Needs `supabase/migrations/20261224_email_notifications.sql` (run once). Emails are skipped when `RESEND_API_KEY` or `EMAIL_FROM` is missing.
 
+   ### Excel download
+   - **Download Excel** on the Leads and Calls done pages offers **Today's leads** (leads with a customer message today, India time, the same as the dashboard's Today group) or **All leads**.
+   - The file (`arudra-leads-<today|all>-<date>.xlsx`) has a title line with the export time and count, then one row per lead: S.No, first contact, last message, customer name, WhatsApp name, phone, product, budget, intent score, Hot/Warm/Cold, status, call done and time, offers answer, source. Dates are real Excel dates in India time; the header row is frozen and filterable.
+   - Built on the server with `openpyxl` (admin login required). Customer text is always written as text, never as an Excel formula.
+
    ### Product search (RAG)
    - The WhatsApp agent searches the Supabase `products` table with pgvector (`match_products`) for product messages (see [Product catalogue](#product-catalogue)).
    - Embeddings: `gemini-embedding-2`, 768 dimensions.
@@ -236,6 +241,7 @@
    | POST | `/api/v1/admin/notifications/seen` | admin | Dashboard opened: reset the unviewed-lead counter, returns `new_leads` |
    | POST | `/api/v1/admin/session/login` | admin | After sign-in: one login email per session |
    | POST | `/api/v1/admin/session/logout` | admin | Before sign-out: one logout email per session |
+   | GET | `/api/v1/admin/leads/export?scope=today\|all` | admin | Leads as an Excel (.xlsx) file |
 
    Admin endpoints need `Authorization: Bearer <Supabase access token>`.
 
@@ -312,7 +318,7 @@
    .venv/bin/python -m pytest tests -q
    ```
 
-   There are 189 tests. They cover the webhook, queue ordering and batching, duplicate prevention, retries and fallback, the 24-hour window, typing order, the backup Gemini call, customer context, lead scoring and status rules, budget/category detection for product search, the sales flow and greeting, the call-done endpoint and filters, and email notifications (login/logout per session, the 5/6/7 counter, retries, no duplicates), the offers buttons (asked once, yes/no/STOP saved, plain-text fallback) and live `.env` token reloading. They use in-memory Redis and fake Supabase/Gemini/Resend, so they need no network.
+   There are 197 tests. They cover the webhook, queue ordering and batching, duplicate prevention, retries and fallback, the 24-hour window, typing order, the backup Gemini call, customer context, lead scoring and status rules, budget/category detection for product search, the sales flow and greeting, the call-done endpoint and filters, and email notifications (login/logout per session, the 5/6/7 counter, retries, no duplicates), the offers buttons (asked once, yes/no/STOP saved, plain-text fallback), the Excel export and live `.env` token reloading. They use in-memory Redis and fake Supabase/Gemini/Resend, so they need no network.
 
    ---
 

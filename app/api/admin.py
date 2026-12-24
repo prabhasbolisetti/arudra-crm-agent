@@ -8,10 +8,11 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.db.supabase_client import get_supabase
+from app.services import lead_export
 from app.services.email_notifications import (
     mark_leads_viewed,
     notify_admin_login,
@@ -604,6 +605,46 @@ async def create_lead_followup(
 
     followup = await _run(operation)
     return {"followup": followup}
+
+
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/leads/export")
+async def export_leads(
+    scope: str = Query(default="all"),
+    admin=Depends(require_admin),
+):
+    """
+    Download leads as an Excel file: scope=all (every lead) or
+    scope=today (leads with a message today, shop timezone).
+    """
+
+    if scope not in lead_export.SCOPES:
+        raise HTTPException(status_code=400, detail="scope must be all or today")
+
+    def operation():
+        leads = lead_export.fetch_leads(scope)
+        return lead_export.build_workbook(leads, scope), len(leads)
+
+    try:
+        content, count = await _run(operation)
+    except Exception:
+        logger.exception("Lead export failed")
+        raise HTTPException(status_code=500, detail="Could not create the Excel file")
+
+    logger.info("Leads exported | scope=%s | rows=%s | admin=%s", scope, count, admin.get("id"))
+
+    return Response(
+        content=content,
+        media_type=XLSX_TYPE,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{lead_export.file_name(scope)}"'
+            ),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/leads/{lead_id}")
