@@ -309,11 +309,13 @@ async def handle_message(
     customer_context = build_customer_context(conversation)
     step = next_step({**profile, **hints})
 
-    # Already thanked: never repeat the closing message.
+    # Already thanked: never repeat the closing message. A phone or
+    # brand named after that starts a fresh enquiry instead.
     if step in CLOSING_STEPS and profile.get(FLOW_CLOSED):
-        step = "after_close"
+        step = "new_enquiry" if brands_from_message(message) else "after_close"
 
     customer_context["next_step"] = step
+    customer_context["customer_greeted"] = is_greeting(message)
 
     # Previous messages are not sent unless enabled in settings.
     history_limit = settings.CHAT_HISTORY_MESSAGES
@@ -374,7 +376,11 @@ async def handle_message(
 
     # This reply was the thank-you / enquiry close (and the customer did
     # not switch product in the same message).
-    if step in CLOSING_STEPS and next_step(conversation["profile"]) in CLOSING_STEPS:
+    flow_closed_now = (
+        step in CLOSING_STEPS
+        and next_step(conversation["profile"]) in CLOSING_STEPS
+    )
+    if flow_closed_now:
         conversation["profile"][FLOW_CLOSED] = True
 
     # Calculate lead score.
@@ -420,6 +426,10 @@ async def handle_message(
         "score_breakdown": score_result["signal_breakdown"],
         "handoff_required": analysis.handoff_required,
         "customer_name_update": name_update,
+        "next_step": step,
+        # True only for the thank-you / enquiry-close reply, which ends
+        # with the offers buttons (see queue.jobs).
+        "flow_closed_now": flow_closed_now,
     }
 
 

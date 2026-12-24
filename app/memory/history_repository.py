@@ -72,6 +72,57 @@ async def update_customer_name(customer_id: str, name: str) -> None:
     await _run(operation)
 
 
+OFFERS_FIELDS = "offers_opt_in, offers_asked_at, offers_opt_in_at"
+
+
+async def get_customer_offers(customer_id: str) -> dict | None:
+    """The customer's offers consent fields (see offers_consent)."""
+
+    def operation():
+        result = (
+            get_supabase()
+            .table("customers")
+            .select(OFFERS_FIELDS)
+            .eq("id", customer_id)
+            .limit(1)
+            .execute()
+        )
+        return result.data[0] if result.data else None
+
+    return await _run(operation)
+
+
+async def mark_offers_asked(customer_id: str) -> None:
+    def operation():
+        (
+            get_supabase()
+            .table("customers")
+            .update({"offers_asked_at": datetime.now(timezone.utc).isoformat()})
+            .eq("id", customer_id)
+            .execute()
+        )
+
+    await _run(operation)
+
+
+async def set_offers_opt_in(customer_id: str, opted_in: bool) -> None:
+    """Save the customer's answer: True = wants offers, False = no / STOP."""
+
+    def operation():
+        (
+            get_supabase()
+            .table("customers")
+            .update({
+                "offers_opt_in": opted_in,
+                "offers_opt_in_at": datetime.now(timezone.utc).isoformat(),
+            })
+            .eq("id", customer_id)
+            .execute()
+        )
+
+    await _run(operation)
+
+
 def _to_utc_text(value) -> str:
     """Format a datetime or ISO string as UTC text for filters."""
 
@@ -207,7 +258,10 @@ async def get_inbound_messages(
 
         result = (
             client.table("messages")
-            .select("id, body, provider_message_id, created_at")
+            .select(
+                "id, body, provider_message_id, created_at, "
+                "button_id:metadata->>button_id"
+            )
             .eq("conversation_id", conversation_id)
             .eq("direction", "inbound")
             .gt("created_at", _to_utc_text(after))

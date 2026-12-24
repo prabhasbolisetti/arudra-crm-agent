@@ -31,10 +31,20 @@ def test_missing_env_file_falls_back_to_settings(tmp_path, monkeypatch):
     assert whatsapp_service.get_access_token() == expected
 
 
-def test_real_environment_variable_wins(tmp_path, monkeypatch):
-    env = tmp_path / ".env"
-    env.write_text("WHATSAPP_ACCESS_TOKEN=file-token\n")
-    use_env_file(monkeypatch, env)
-    monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "render-token")
+def test_environment_variable_used_when_env_file_lacks_it(tmp_path, monkeypatch):
+    # Hosting (Railway/Render): no token in .env, real env var is used.
+    use_env_file(monkeypatch, tmp_path / "missing.env")
+    monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "hosting-token")
 
-    assert whatsapp_service.get_access_token() == "render-token"
+    assert whatsapp_service.get_access_token() == "hosting-token"
+
+
+def test_stale_copy_in_environment_does_not_hide_new_token(tmp_path, monkeypatch):
+    # A library ran load_dotenv() at startup, copying the OLD token into
+    # os.environ; the token replaced in .env later must still be used.
+    env = tmp_path / ".env"
+    env.write_text("WHATSAPP_ACCESS_TOKEN=new-token\n")
+    use_env_file(monkeypatch, env)
+    monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "old-token")
+
+    assert whatsapp_service.get_access_token() == "new-token"

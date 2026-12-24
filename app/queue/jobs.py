@@ -33,16 +33,21 @@ from app.memory.conversation_manager import (
 from app.memory.history_repository import (
     get_conversation_history,
     get_conversation_state,
+    get_customer_offers,
     get_inbound_messages,
     get_latest_outbound_message,
+    mark_offers_asked,
     save_message,
+    set_offers_opt_in,
     update_conversation_timestamp,
     update_customer_name,
 )
+from app.services import offers_consent
 from app.services.email_notifications import notify_new_lead
 from app.services.lead_service import save_lead_from_agent
 from app.services.whatsapp_service import (
     send_typing_indicator,
+    send_whatsapp_buttons,
     send_whatsapp_message,
 )
 
@@ -300,10 +305,18 @@ async def _generate_reply(
     return FALLBACK_REPLY, "system", {}
 
 
-async def _send_reply(phone: str, reply: str, job_try: int) -> dict:
-    """Send a WhatsApp reply. Retries temporary failures."""
+async def _send_reply(
+    phone: str,
+    reply: str,
+    job_try: int,
+    buttons: list[dict] | None = None,
+) -> dict:
+    """Send a WhatsApp reply, with reply buttons if given. Retries temporary failures."""
 
     try:
+        if buttons:
+            return await send_whatsapp_buttons(phone, reply, buttons)
+
         return await send_whatsapp_message(recipient=phone, message=reply)
 
     except httpx.HTTPStatusError as exc:
@@ -374,6 +387,42 @@ async def _stop_typing(task: asyncio.Task, stop: asyncio.Event) -> None:
         task.cancel()
 
 
+async def _record_offers_choice(
+    customer_id: str,
+    choice: str,
+    job_try: int,
+) -> None:
+    """Save an offers button tap or STOP. Nothing has been sent yet, so retry."""
+
+    try:
+        await set_offers_opt_in(customer_id, choice == offers_consent.OFFERS_YES)
+    except Exception:
+        if job_try < settings.QUEUE_MAX_TRIES:
+            logger.warning("Offers answer not saved, retrying", exc_info=True)
+            raise Retry(defer=_retry_delay(job_try))
+        logger.exception("Offers answer not saved")
+
+
+async def _offers_buttons_for(
+    customer_id: str,
+    metadata: dict,
+) -> list[dict] | None:
+    """Buttons for the thank-you reply, if this customer should be asked."""
+
+    agent = metadata.get("agent_response") or {}
+    if not agent.get("flow_closed_now"):
+        return None
+
+    try:
+        customer = await get_customer_offers(customer_id)
+    except Exception:
+        # For example the offers migration has not been run yet.
+        logger.warning("Offers consent not readable, sending plain reply", exc_info=True)
+        return None
+
+    return offers_consent.buttons() if offers_consent.should_ask(customer) else None
+
+
 async def _reply_to_messages(
     redis: ArqRedis,
     conversation_id: str,
@@ -384,6 +433,23 @@ async def _reply_to_messages(
     state: dict | None = None,
 ) -> None:
     newest = pending[-1]
+
+    # Offers button taps and STOP are answered without the AI.
+    choices = [offers_consent.choice_of(item) for item in pending]
+    choice = next((c for c in reversed(choices) if c), None)
+    to_ai = [item for item, c in zip(pending, choices) if not c]
+
+    if choice:
+        await _record_offers_choice(customer_id, choice, job_try)
+
+    if not to_ai:
+        await _send_and_record(
+            redis, conversation_id, customer_id, phone, pending, job_try,
+            reply=offers_consent.ACK[choice],
+            sender_type="system",
+            metadata={"offers_choice": choice},
+        )
+        return
 
     # The webhook already showed "typing..." with the blue ticks (except
     # for a greeting, answered instantly). Here it is only kept alive for
@@ -407,10 +473,17 @@ async def _reply_to_messages(
         reply, sender_type, metadata = await _generate_reply(
             conversation_id=conversation_id,
             phone=phone,
-            text=_combine_messages(pending),
-            first_pending_at=pending[0]["created_at"],
+            text=_combine_messages(to_ai),
+            first_pending_at=to_ai[0]["created_at"],
             job_try=job_try,
             state=state,
+        )
+
+        # The thank-you / enquiry close ends with the offers buttons.
+        buttons = (
+            await _offers_buttons_for(customer_id, metadata)
+            if sender_type == "agent"
+            else None
         )
     except BaseException:
         stop_typing.set()
@@ -419,7 +492,54 @@ async def _reply_to_messages(
 
     await _stop_typing(typing, stop_typing)
 
-    response = await _send_reply(phone, reply, job_try)
+    await _send_and_record(
+        redis, conversation_id, customer_id, phone, pending, job_try,
+        reply=reply,
+        sender_type=sender_type,
+        metadata=metadata,
+        buttons=buttons,
+    )
+
+
+async def _send_and_record(
+    redis: ArqRedis,
+    conversation_id: str,
+    customer_id: str,
+    phone: str,
+    pending: list[dict],
+    job_try: int,
+    reply: str,
+    sender_type: str,
+    metadata: dict,
+    buttons: list[dict] | None = None,
+) -> None:
+    """Send the reply, then save it, the watermark, the lead and the rest."""
+
+    newest = pending[-1]
+
+    if buttons:
+        reply = offers_consent.with_question(
+            reply,
+            (metadata.get("agent_response") or {}).get("customer_profile"),
+        )
+
+        try:
+            response = await _send_reply(phone, reply, job_try, buttons=buttons)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500 or exc.response.status_code == 429:
+                raise
+            # Buttons rejected (4xx): the reply still goes out as text.
+            logger.warning("Offers buttons rejected, sending text", exc_info=True)
+            buttons = None
+            response = await _send_reply(phone, reply, job_try)
+        else:
+            metadata["buttons"] = buttons
+            try:
+                await mark_offers_asked(customer_id)
+            except Exception:
+                logger.exception("Offers buttons sent but not recorded")
+    else:
+        response = await _send_reply(phone, reply, job_try)
 
     # The reply has been sent. Nothing below may send it again,
     # so failures are logged, not retried.
@@ -452,7 +572,7 @@ async def _reply_to_messages(
             sender_type=sender_type,
             body=reply,
             provider_message_id=outgoing_id,
-            message_type="text",
+            message_type="interactive" if buttons else "text",
             delivery_status="sent",
             metadata=metadata,
         )

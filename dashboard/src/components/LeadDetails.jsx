@@ -8,6 +8,14 @@ import {
   productName, scoreLevel, timeAgo,
 } from "../lib/format";
 
+// Offers consent from the WhatsApp buttons at the end of the chat.
+function offersLabel(customer) {
+  if (customer.offers_opt_in === true) return "✅ Wants offers";
+  if (customer.offers_opt_in === false) return "No offers";
+  if (customer.offers_asked_at) return "Asked, no answer";
+  return "Not asked";
+}
+
 export default function LeadDetails({ session }) {
   const { leadId } = useParams();
   const { data, error, loading, refreshing, reload } = useApi(
@@ -76,6 +84,7 @@ export default function LeadDetails({ session }) {
             <div><dt>Last message</dt><dd title={dateTime(lastActivity(lead))}>{timeAgo(lastActivity(lead))}</dd></div>
             <div><dt>First contact</dt><dd>{dateTime(lead.created_at)}</dd></div>
             <div><dt>Source</dt><dd>{capitalize(lead.source || "—")}</dd></div>
+            <div><dt>Offers</dt><dd title={customer.offers_opt_in_at ? dateTime(customer.offers_opt_in_at) : undefined}>{offersLabel(customer)}</dd></div>
           </dl>
 
           <h3 className="subsection-title">Follow-ups</h3>

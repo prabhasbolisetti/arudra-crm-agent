@@ -95,6 +95,7 @@ async def test_history_not_sent_by_default(captured):
             "action": "Asked 128GB or 256GB",
         },
         "next_step": "ask_model",
+        "customer_greeted": False,
     }
 
 

@@ -1,21 +1,4 @@
-
 from app.db.supabase_client import get_supabase
-
-
-def upsert_products(products: list[dict]) -> list[dict]:
-    if not products:
-        return []
-
-    supabase = get_supabase()
-
-    result = (
-        supabase
-        .table("products")
-        .upsert(products, on_conflict="product_id")
-        .execute()
-    )
-
-    return result.data or []
 
 
 def search_products(
@@ -47,37 +30,5 @@ def search_products(
             "filter_category": category,
         },
     ).execute()
-
-    return result.data or []
-
-
-def get_product_by_id(product_id: str) -> dict | None:
-    supabase = get_supabase()
-
-    result = (
-        supabase
-        .table("products")
-        .select("*")
-        .eq("product_id", product_id)
-        .eq("is_active", True)
-        .limit(1)
-        .execute()
-    )
-
-    return result.data[0] if result.data else None
-
-
-def get_products_without_embeddings(limit: int = 100) -> list[dict]:
-    supabase = get_supabase()
-
-    result = (
-        supabase
-        .table("products")
-        .select("*")
-        .is_("embedding", "null")
-        .eq("is_active", True)
-        .limit(limit)
-        .execute()
-    )
 
     return result.data or []

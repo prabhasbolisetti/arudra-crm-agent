@@ -124,6 +124,68 @@ async def send_whatsapp_message(
     return result
 
 
+async def send_whatsapp_buttons(
+    recipient: str,
+    body: str,
+    buttons: list[dict],
+) -> dict:
+    """
+    Send a message with reply buttons (up to 3; each {"id", "title"},
+    title at most 20 characters). The tap arrives at the webhook as an
+    "interactive" message with the button's id.
+    """
+
+    recipient = normalize_phone_number(recipient)
+    body = (body or "").strip()
+
+    if not recipient:
+        raise ValueError("WhatsApp recipient number is empty")
+
+    if not body or not buttons:
+        raise ValueError("Button message needs a body and buttons")
+
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": recipient,
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": body[:1024]},
+            "action": {
+                "buttons": [
+                    {
+                        "type": "reply",
+                        "reply": {
+                            "id": button["id"][:256],
+                            "title": button["title"][:20],
+                        },
+                    }
+                    for button in buttons[:3]
+                ],
+            },
+        },
+    }
+
+    client = _get_client()
+    response = await client.post(
+        get_whatsapp_url(),
+        headers=get_headers(),
+        json=payload,
+    )
+
+    if response.is_error:
+        logger.error(
+            "WhatsApp button message failed | status=%s | recipient=%s | response=%s",
+            response.status_code,
+            recipient,
+            response.text,
+        )
+
+    response.raise_for_status()
+    return response.json()
+
+
 async def _send_status(message_id: str, typing: bool) -> dict:
     """
     Mark an incoming message as read, optionally with "typing...".

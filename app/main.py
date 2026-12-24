@@ -8,13 +8,9 @@ from fastapi.responses import JSONResponse
 
 from app.config import settings
 
-# Existing API routers
-from app.api.routes import router as sales_router
+# API routers
 from app.api.whatsapp_webhook import router as whatsapp_router
 from app.api.admin import router as admin_router
-
-# Product RAG router
-from app.api.catalogue import router as catalogue_router
 
 from app.queue.redis import create_redis_pool
 from app.services.whatsapp_service import close_client
@@ -72,15 +68,11 @@ app.add_middleware(
 # REGISTER API ROUTERS
 # ==================================================
 
-# Existing CRM APIs
-app.include_router(sales_router)
+# Admin dashboard APIs
 app.include_router(admin_router)
 
-# Existing WhatsApp webhook
+# WhatsApp webhook
 app.include_router(whatsapp_router)
-
-# New Product RAG APIs
-app.include_router(catalogue_router)
 
 
 # ==================================================

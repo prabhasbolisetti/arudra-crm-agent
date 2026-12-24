@@ -71,10 +71,11 @@ def next_step(profile: dict | None) -> str:
         return "ask_model"
     if not _known(profile, "storage"):
         return "ask_variant"
-    if not (has_timeline and has_budget):
-        return "ask_timeline_and_budget"
+    # "Just enquiry" ends the chat: such customers rarely give a budget.
     if timeline_bucket(profile.get("purchase_timeline")) == "just_enquiry":
         return "close_enquiry"
+    if not (has_timeline and has_budget):
+        return "ask_timeline_and_budget"
     if not _known(profile, "payment_method"):
         return "ask_payment"
     return "close_thank_you"

@@ -1,31 +1,24 @@
 
-import os
 from functools import lru_cache
-from pathlib import Path
 from typing import List
 
-from dotenv import load_dotenv
 from google import genai
 from google.genai import types
+
+from app.config import ENV_FILE, live_env
 
 
 # ==================================================
 # ENVIRONMENT CONFIGURATION
 # ==================================================
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-ENV_FILE = BASE_DIR / ".env"
+# Read with live_env, never load_dotenv(): load_dotenv copies .env into
+# os.environ at startup, and that stale copy once kept an expired
+# WhatsApp token in use after .env was updated.
 
-load_dotenv(dotenv_path=ENV_FILE, override=False)
+EMBEDDING_MODEL = live_env("GEMINI_EMBEDDING_MODEL") or "gemini-embedding-2"
 
-EMBEDDING_MODEL = os.getenv(
-    "GEMINI_EMBEDDING_MODEL",
-    "gemini-embedding-2",
-)
-
-EMBEDDING_DIMENSIONS = int(
-    os.getenv("GEMINI_EMBEDDING_DIMENSIONS", "768")
-)
+EMBEDDING_DIMENSIONS = int(live_env("GEMINI_EMBEDDING_DIMENSIONS") or "768")
 
 
 # ==================================================
@@ -34,7 +27,7 @@ EMBEDDING_DIMENSIONS = int(
 
 @lru_cache(maxsize=1)
 def get_embedding_client():
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = live_env("GEMINI_API_KEY")
 
     if not api_key:
         raise RuntimeError(

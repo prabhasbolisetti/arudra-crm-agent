@@ -226,6 +226,43 @@ async def test_thank_you_is_sent_once_then_after_close(monkeypatch):
     # Returning "Hi" goes to the AI with history, never the thank-you again.
     assert ai.calls[-1]["customer_context"]["next_step"] == "after_close"
     assert ai.calls[-1]["customer_context"]["preferences"]["model"] == "Note 17 Pro Max"
+    assert ai.calls[-1]["customer_context"]["customer_greeted"] is True
+
+
+@pytest.mark.asyncio
+async def test_ok_after_close_is_not_a_greeting(monkeypatch):
+    conversation = conversation_manager.get_conversation("c1")
+    _ready_to_close(conversation)
+    conversation["profile"].update({"payment_method": "cash", "flow_closed": True})
+    ai = Analysis()
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    await sales_agent.handle_message("c1", "Ha okay")
+
+    context = ai.calls[-1]["customer_context"]
+    assert context["next_step"] == "after_close"
+    assert context["customer_greeted"] is False
+
+
+def test_just_enquiry_closes_without_budget():
+    profile = {"brand": "Samsung", "model": "S25 FE", "storage": "8GB/128GB",
+               "purchase_timeline": "just_enquiry"}
+    assert next_step(profile) == "close_enquiry"
+
+
+@pytest.mark.asyncio
+async def test_phone_named_after_close_is_a_new_enquiry(monkeypatch):
+    conversation = conversation_manager.get_conversation("c1")
+    _ready_to_close(conversation)
+    conversation["profile"].update({"payment_method": "cash", "flow_closed": True})
+    ai = Analysis()
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    await sales_agent.handle_message("c1", "Samsung S25 FE 5G kavali?")
+
+    assert ai.calls[-1]["customer_context"]["next_step"] == "new_enquiry"
 
 
 @pytest.mark.asyncio

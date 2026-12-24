@@ -40,6 +40,9 @@ class FakeDatabase:
         self.clock = datetime.now(timezone.utc)
         self.fail_outbound_save = False
         self.fail_inbound_save = False
+        self.offers = {"offers_opt_in": None, "offers_asked_at": None}
+        self.offers_asked = 0
+        self.offers_answers = []
 
     def _now(self):
         self.clock += timedelta(milliseconds=1)
@@ -68,7 +71,11 @@ class FakeDatabase:
             and row["direction"] == "inbound"
             and datetime.fromisoformat(row["created_at"]) > after
         ]
-        return rows[-limit:]
+        # Like the real query: button_id comes from metadata.
+        return [
+            {**row, "button_id": (row.get("metadata") or {}).get("button_id")}
+            for row in rows[-limit:]
+        ]
 
     async def get_latest_outbound_message(self, conversation_id):
         rows = [
@@ -146,6 +153,21 @@ def db(monkeypatch):
 
     monkeypatch.setattr(jobs, "update_customer_name", save_name)
 
+    async def get_offers(customer_id):
+        return database.offers
+
+    async def mark_asked(customer_id):
+        database.offers_asked += 1
+        database.offers["offers_asked_at"] = database._now()
+
+    async def set_opt_in(customer_id, opted_in):
+        database.offers_answers.append(opted_in)
+        database.offers["offers_opt_in"] = opted_in
+
+    monkeypatch.setattr(jobs, "get_customer_offers", get_offers)
+    monkeypatch.setattr(jobs, "mark_offers_asked", mark_asked)
+    monkeypatch.setattr(jobs, "set_offers_opt_in", set_opt_in)
+
     monkeypatch.setattr(settings, "QUEUE_DEBOUNCE_SECONDS", 0)
     monkeypatch.setattr(settings, "QUEUE_MAX_TRIES", 4)
     monkeypatch.setattr(jobs, "_retry_delay", lambda job_try: 0)
@@ -184,8 +206,9 @@ def agent(monkeypatch):
             "customer_name_update": behaviour.get("name"),
             "reply": f"Reply to: {message}",
             "intent": "product_enquiry",
-            "customer_profile": {},
+            "customer_profile": behaviour.get("profile") or {},
             "lead_score": 10,
+            "flow_closed_now": behaviour.get("closes", False),
         }
 
     monkeypatch.setattr(jobs, "handle_message", handle_message)
@@ -575,3 +598,181 @@ async def test_no_name_update_when_none_given(redis, db, whatsapp, agent):
     await run_worker(redis)
 
     assert db.customer_names == []
+
+
+# --------------------------------------------------
+# Offers buttons at the end of the chat
+# --------------------------------------------------
+
+@pytest.fixture
+def buttons_sent(monkeypatch):
+    sent = []
+
+    async def send(recipient, body, buttons):
+        sent.append((body, buttons))
+        return {"messages": [{"id": f"wamid.btn{len(sent)}"}]}
+
+    monkeypatch.setattr(jobs, "send_whatsapp_buttons", send)
+    return sent
+
+
+def button_tap(message_id, button_id, title):
+    return {
+        "from": PHONE,
+        "id": message_id,
+        "type": "interactive",
+        "interactive": {
+            "type": "button_reply",
+            "button_reply": {"id": button_id, "title": title},
+        },
+    }
+
+
+async def test_thank_you_reply_ends_with_offers_buttons(
+    redis, db, whatsapp, agent, buttons_sent
+):
+    _, behaviour = agent
+    behaviour.update(closes=True, profile={"brand": "Samsung", "model": "Galaxy S25 FE"})
+
+    await post_webhook(redis, [text_message("wamid.1", "cash")])
+    await run_worker(redis)
+
+    assert whatsapp == []
+    [(body, buttons)] = buttons_sent
+    assert body.startswith("Reply to: cash")
+    assert "Mee Samsung Galaxy S25 FE ki" in body
+    assert [b["id"] for b in buttons] == ["offers_yes", "offers_no"]
+    assert all(len(b["title"]) <= 20 for b in buttons)
+    assert db.offers_asked == 1
+
+    [reply] = db.outbound()
+    assert reply["message_type"] == "interactive"
+    assert reply["body"] == body
+    assert len(db.leads) == 1
+
+
+async def test_offers_asked_only_once(redis, db, whatsapp, agent, buttons_sent):
+    _, behaviour = agent
+    behaviour["closes"] = True
+
+    await post_webhook(redis, [text_message("wamid.1", "cash")])
+    await run_worker(redis)
+    await post_webhook(redis, [text_message("wamid.2", "phonepe")])
+    await run_worker(redis)
+
+    assert len(buttons_sent) == 1
+    assert whatsapp == ["Reply to: phonepe"]
+
+
+async def test_customer_who_answered_is_not_asked_again(
+    redis, db, whatsapp, agent, buttons_sent
+):
+    _, behaviour = agent
+    behaviour["closes"] = True
+    db.offers["offers_opt_in"] = False
+
+    await post_webhook(redis, [text_message("wamid.1", "cash")])
+    await run_worker(redis)
+
+    assert buttons_sent == []
+    assert whatsapp == ["Reply to: cash"]
+
+
+async def test_normal_replies_have_no_buttons(redis, db, whatsapp, agent, buttons_sent):
+    await post_webhook(redis, [text_message("wamid.1", "S25 FE price?")])
+    await run_worker(redis)
+
+    assert buttons_sent == []
+    assert db.offers_asked == 0
+
+
+async def test_yes_tap_is_saved_and_answered_without_ai(redis, db, whatsapp, agent):
+    calls, _ = agent
+
+    await post_webhook(redis, [button_tap("wamid.t1", "offers_yes", "Haa, cheppandi 👍")])
+    await run_worker(redis)
+
+    assert calls == []
+    assert db.offers_answers == [True]
+    assert whatsapp == [jobs.offers_consent.ACK["offers_yes"]]
+
+    tap = db.messages[0]
+    assert tap["body"] == "Haa, cheppandi 👍"
+    assert tap["message_type"] == "interactive"
+    assert tap["metadata"]["button_id"] == "offers_yes"
+    assert db.outbound()[0]["sender_type"] == "system"
+    assert db.leads == []
+
+
+async def test_no_tap_is_saved(redis, db, whatsapp, agent):
+    await post_webhook(redis, [button_tap("wamid.t1", "offers_no", "Vaddu")])
+    await run_worker(redis)
+
+    assert db.offers_answers == [False]
+    assert whatsapp == [jobs.offers_consent.ACK["offers_no"]]
+
+
+async def test_stop_message_opts_out(redis, db, whatsapp, agent):
+    calls, _ = agent
+
+    await post_webhook(redis, [text_message("wamid.1", "STOP")])
+    await run_worker(redis)
+
+    assert calls == []
+    assert db.offers_answers == [False]
+    assert whatsapp == [jobs.offers_consent.ACK["offers_stop"]]
+
+
+async def test_tap_with_a_question_still_gets_an_ai_answer(redis, db, whatsapp, agent):
+    calls, _ = agent
+
+    await post_webhook(redis, [
+        button_tap("wamid.t1", "offers_yes", "Haa, cheppandi 👍"),
+        text_message("wamid.2", "EMI undha?"),
+    ])
+    await run_worker(redis)
+
+    assert db.offers_answers == [True]
+    assert calls == ["EMI undha?"]
+    assert whatsapp == ["Reply to: EMI undha?"]
+
+
+async def test_rejected_buttons_fall_back_to_text(
+    redis, db, whatsapp, agent, monkeypatch
+):
+    _, behaviour = agent
+    behaviour["closes"] = True
+
+    async def rejected(recipient, body, buttons):
+        request = httpx.Request("POST", "https://graph.facebook.com")
+        raise httpx.HTTPStatusError(
+            "bad", request=request, response=httpx.Response(400, request=request)
+        )
+
+    monkeypatch.setattr(jobs, "send_whatsapp_buttons", rejected)
+
+    await post_webhook(redis, [text_message("wamid.1", "cash")])
+    await run_worker(redis)
+
+    [text] = whatsapp
+    assert text.startswith("Reply to: cash")
+    assert db.offers_asked == 0
+    assert db.outbound()[0]["message_type"] == "text"
+
+
+async def test_offers_columns_missing_sends_plain_thank_you(
+    redis, db, whatsapp, agent, buttons_sent, monkeypatch
+):
+    _, behaviour = agent
+    behaviour["closes"] = True
+
+    async def missing(customer_id):
+        raise RuntimeError("column customers.offers_opt_in does not exist")
+
+    monkeypatch.setattr(jobs, "get_customer_offers", missing)
+
+    await post_webhook(redis, [text_message("wamid.1", "cash")])
+    await run_worker(redis)
+
+    assert buttons_sent == []
+    assert whatsapp == ["Reply to: cash"]

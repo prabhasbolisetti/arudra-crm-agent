@@ -89,24 +89,31 @@ def live_env(name: str) -> str | None:
     """
     A value from .env, re-read whenever the file changes, so editing
     .env takes effect without restarting the server or the worker.
-    A real environment variable (e.g. on Render) always wins.
-    Returns None when the value is not set.
+
+    When .env sets the value, .env wins: a copy in os.environ may be a
+    stale one that some library loaded from .env at startup (that made
+    a replaced WhatsApp token keep failing with 401). When .env does
+    not set it (hosting such as Railway or Render, which has no .env
+    file), the real environment variable is used.
+    Returns None when the value is not set anywhere.
     """
     import os
 
     from dotenv import dotenv_values
 
-    if os.environ.get(name):
-        return os.environ[name].strip() or None
-
     try:
         mtime = ENV_FILE.stat().st_mtime
     except OSError:
-        return None
+        mtime = None
 
-    if mtime != _env_cache["mtime"]:
+    if mtime is None:
+        _env_cache.update(mtime=None, values={})
+    elif mtime != _env_cache["mtime"]:
         _env_cache.update(mtime=mtime, values=dict(dotenv_values(ENV_FILE)))
 
     value = (_env_cache["values"].get(name) or "").strip()
-    return value or None
+    if value:
+        return value
+
+    return (os.environ.get(name) or "").strip() or None
 

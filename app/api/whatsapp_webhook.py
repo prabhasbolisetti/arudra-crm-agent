@@ -192,6 +192,37 @@ async def _customer_and_conversation(
     return customer, conversation
 
 
+def message_text_and_button(
+    message: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """
+    The text of a supported message, and the button id for a button tap.
+
+    text                      -> (body, None)
+    interactive button_reply  -> (button title, button id)   reply buttons
+    button                    -> (button text, payload)      template buttons
+    other types               -> (None, None)                not supported
+    """
+
+    message_type = message.get("type")
+
+    if message_type == "text":
+        return ((message.get("text") or {}).get("body") or "").strip(), None
+
+    if message_type == "interactive":
+        reply = (message.get("interactive") or {}).get("button_reply") or {}
+        if reply.get("id"):
+            return (reply.get("title") or reply["id"]).strip(), reply["id"]
+
+    if message_type == "button":
+        button = message.get("button") or {}
+        if button.get("payload") or button.get("text"):
+            text = (button.get("text") or button.get("payload")).strip()
+            return text, button.get("payload") or text
+
+    return None, None
+
+
 async def save_and_enqueue_message(
     redis: ArqRedis,
     message: dict[str, Any],
@@ -213,13 +244,11 @@ async def save_and_enqueue_message(
         logger.error("Sender or message ID missing")
         return False
 
-    if message_type != "text":
+    customer_text, button_id = message_text_and_button(message)
+
+    if customer_text is None:
         logger.warning("Unsupported WhatsApp message type: %s", message_type)
         return False
-
-    customer_text = (
-        (message.get("text") or {}).get("body") or ""
-    ).strip()
 
     if not customer_text:
         logger.warning("Incoming customer message is empty")
@@ -244,9 +273,13 @@ async def save_and_enqueue_message(
         sender_type="customer",
         body=customer_text,
         provider_message_id=message_id,
-        message_type="text",
+        message_type="interactive" if button_id else "text",
         delivery_status="received",
-        metadata={"whatsapp_message": message},
+        metadata=(
+            {"whatsapp_message": message, "button_id": button_id}
+            if button_id
+            else {"whatsapp_message": message}
+        ),
     )
 
     job = await enqueue_conversation_job(

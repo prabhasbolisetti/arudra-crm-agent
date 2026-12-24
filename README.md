@@ -86,7 +86,8 @@
    - **Greetings without AI:** a plain greeting ("hi", "hello sir", "namaskaram andi", "good morning") from a customer with no known brand or model gets an instant fixed welcome: "Namaskaram andi! 🙏 Arudra Mobiles ki swagatham. Meeru ye brand mobile purchase cheyalanukuntunnaru?" (with "<name> garu" if the name is known). No Gemini call and no product search.
    - **Sales flow (a guide, not a script):** brand → model → variant (with prices from the catalogue) → "Nice choice" + when will you buy (eeroju / ee week lo / just enquiry) and budget, in one message → payment method (Cash, Credit card, PhonePe) → thank-you saying the team will contact them. A just-enquiry customer gets a polite close instead of the payment question. The code works out `next_step` from the saved profile plus clear answers in the latest message (timeline words, amounts, payment words), and Gemini writes the reply, answering any question first and skipping steps the customer already covered.
    - If Gemini misses an amount like "66k", the budget parser fills it in.
-   - **After the thank-you:** later messages ("hi", questions, anything) are answered from the customer's history (`after_close` step): a short greeting back, their chosen product, and an offer to help. The thank-you is never repeated. Choosing a different product (or brand or variant) restarts the flow from that point, and it gets its own thank-you.
+   - **After the thank-you:** later messages ("hi", questions, anything) are answered from the customer's history (`after_close` step): a short greeting back, their chosen product, and an offer to help. The thank-you is never repeated. Choosing a different product (or brand or variant) restarts the flow from that point, and it gets its own thank-you. Naming a phone or brand after the chat ended is a fresh enquiry (`new_enquiry` step): the AI lists all variants of that model. A plain acknowledgement ("ok", "thanks") after the end gets a short sign-off with no greeting; the AI is told `customer_greeted` so it greets back only when greeted. "Just enquiry" ends the chat even without a budget.
+   - **Offers consent buttons:** the thank-you (or enquiry close) is sent as a WhatsApp button message ending with "Mee <phone> ki price taggina leda manchi offer vachina, WhatsApp lo cheppamantara?" and the buttons **Haa, cheppandi 👍** / **Vaddu**. The answer is saved on the customer (`customers.offers_opt_in`: null = not answered, true = yes, false = no), with `offers_asked_at` and `offers_opt_in_at`. Taps and a plain **STOP** message are answered instantly without the AI. Each customer is asked once; if they never answer, again at most once a week. Replies with a question in the same batch still get an AI answer. The lead page on the dashboard shows the answer. Needs migration `20261225_offers_opt_in.sql`; until it is run, the thank-you goes out as plain text.
    - **Personality:** the agent chats like a friendly shop anna. It answers the customer's question fully first and asks at most one question (often none); the flow above is a gentle guide, not a form. It sometimes adds a light playful joke (never two replies in a row, never at the customer, never about complaints, broken phones or money worries). Small talk gets a warm one-liner. Clearly unrelated requests (cricket scores, homework, politics) get a friendly decline written by the AI, with a fixed fallback line if the AI gives none. Since the catalogue has no specs, the agent never describes camera, battery or performance: it shares variants and prices, and offers a store demo or a check with the team.
    - The instant fixed greeting is only for a brand-new customer's first message; returning customers are always answered by the AI with their history.
    - Variants typed as "8/256", "8+256" or "256gb" are recognised, so the next step is right even before the AI answers.
@@ -138,11 +139,10 @@
    - **Dashboard bell:** a red count badge with a pulse, and an Instagram-style bubble (message icon + number) that pops in under the bell when new leads are waiting. Opening the dashboard (or returning to its tab) shows how many came in meanwhile; clicking the bell clears it. Refreshes every 30 s.
    - Needs `supabase/migrations/20261224_email_notifications.sql` (run once). Emails are skipped when `RESEND_API_KEY` or `EMAIL_FROM` is missing.
 
-   ### Product search API (RAG)
-   - `POST /api/v1/products/search`: Gemini extracts budget, brand, storage and stock needs from the question, then pgvector finds similar products in Supabase (`match_products`).
-   - `POST /api/v1/products/ask`: the same search plus a Roman Telugu answer from Gemini.
+   ### Product search (RAG)
+   - The WhatsApp agent searches the Supabase `products` table with pgvector (`match_products`) for product messages (see [Product catalogue](#product-catalogue)).
    - Embeddings: `gemini-embedding-2`, 768 dimensions.
-   - The WhatsApp agent uses the same Supabase vector search for every message (see [Product catalogue](#product-catalogue)).
+   - There is no public product or chat API: the old test endpoints `/api/v1/chat` and `/api/v1/products/*` had no login and could spend Gemini credits, so they were removed on 25 Dec 2026.
 
    ---
 
@@ -171,23 +171,20 @@
    api/
       whatsapp_webhook.py      Meta webhook: verify, save, queue
       admin.py                 Dashboard API (leads, follow-ups, counts)
-      catalogue.py             Product RAG API
-      routes.py                /api/v1/chat test endpoint
    queue/
       redis.py                 Redis connection and queue name
       jobs.py                  process_conversation job (lock, batch, AI, send, save)
       worker.py                ARQ worker settings
    agent/
       sales_agent.py           One sales turn: context → Gemini → score
-      product_rag_agent.py     Answers for /products/ask
    chains/intent_chain.py     SalesAnalysis schema, prompt assembly, Gemini call with backup call
    llm/                       Gemini model factory and sales system prompt
    memory/
       conversation_manager.py  In-job conversation state and compact customer context
       history_repository.py    Supabase: customers, conversations, messages
    qualification/scoring.py   Lead score from the buying flow
-   services/                  WhatsApp sending, leads, embeddings, RAG, catalogue import
-   repositories/              Supabase product queries
+   services/                  WhatsApp sending, leads, embeddings, emails, offers consent, product text
+   repositories/              Supabase product vector search
    services/catalogue_context.py  Product facts for the WhatsApp agent (vector search + budget/category filters)
    scripts/embed_products.py    Create embeddings for products already in Supabase
    dashboard/                   React admin dashboard
@@ -239,10 +236,6 @@
    | POST | `/api/v1/admin/notifications/seen` | admin | Dashboard opened: reset the unviewed-lead counter, returns `new_leads` |
    | POST | `/api/v1/admin/session/login` | admin | After sign-in: one login email per session |
    | POST | `/api/v1/admin/session/logout` | admin | Before sign-out: one logout email per session |
-   | POST | `/api/v1/chat` | **none** | Test the sales agent without WhatsApp |
-   | POST | `/api/v1/products/search` | **none** | Product vector search |
-   | POST | `/api/v1/products/ask` | **none** | Product question answered by Gemini |
-   | GET | `/api/v1/products/{product_id}` | **none** | One product |
 
    Admin endpoints need `Authorization: Bearer <Supabase access token>`.
 
@@ -319,7 +312,7 @@
    .venv/bin/python -m pytest tests -q
    ```
 
-   There are 169 tests. They cover the webhook, queue ordering and batching, duplicate prevention, retries and fallback, the 24-hour window, typing order, the backup Gemini call, customer context, lead scoring and status rules, budget/category detection for product search, the sales flow and greeting, the call-done endpoint and filters, and email notifications (once-per-day keys, the 5/6/7 counter, retries, no duplicates). They use in-memory Redis and fake Supabase/Gemini/Resend, so they need no network.
+   There are 189 tests. They cover the webhook, queue ordering and batching, duplicate prevention, retries and fallback, the 24-hour window, typing order, the backup Gemini call, customer context, lead scoring and status rules, budget/category detection for product search, the sales flow and greeting, the call-done endpoint and filters, and email notifications (login/logout per session, the 5/6/7 counter, retries, no duplicates), the offers buttons (asked once, yes/no/STOP saved, plain-text fallback) and live `.env` token reloading. They use in-memory Redis and fake Supabase/Gemini/Resend, so they need no network.
 
    ---
 
@@ -342,7 +335,6 @@
    | Used by | Source | Matching |
    |---|---|---|
    | WhatsApp sales agent | Supabase `products` table, searched on every message | Vector similarity, plus a price limit and product type taken from the message |
-   | `/api/v1/products/*` | Supabase `products` table: the client's real catalogue (317 products, imported 22 Dec 2026) | Vector similarity plus filters (brand, max price, storage, stock, category) |
 
    Supabase is the only product source. The demo file `data/mobiles.json` and its loader were removed on 22 Dec 2026.
 
@@ -480,7 +472,6 @@
 
    - **Stock:** every imported product has `stock_status = unknown`, so the bot can never say a phone is in stock. Update stock in Supabase to enable that.
    - **Brand-only filter:** brand is matched by similarity, not as a strict filter, so a brand question can occasionally include a similar product from another brand.
-   - **Unprotected endpoints:** `/api/v1/chat` and `/api/v1/products/*` have no authentication. Protect or remove them before going live.
    - **Media messages:** images, voice notes and documents from customers are ignored.
    - **Delivery status:** delivered and read statuses from Meta are not saved.
    - **No SQL schema in the repo:** the table and `match_products` definitions are not in the repository.
