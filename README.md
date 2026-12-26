@@ -482,7 +482,6 @@
    - **Media messages:** images, voice notes and documents from customers are ignored.
    - **Delivery status:** delivered and read statuses from Meta are not saved.
    - **No SQL schema in the repo:** the table and `match_products` definitions are not in the repository.
-   - **Demo leads:** the Supabase database still contains 8 demo leads (phone numbers ending 0001–0008).
    - **CORS:** allows every `*.vercel.app` site. Restrict it to the dashboard's own domain.
    - **Logs:** they contain customer phone numbers.
    - **Version control:** the project is not a git repository yet.
