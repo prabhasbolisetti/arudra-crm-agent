@@ -32,3 +32,37 @@ def search_products(
     ).execute()
 
     return result.data or []
+
+
+def variants_of_model(brand: str | None, model: str) -> list[dict]:
+    """
+    Variants and prices of one model, e.g. "Note 17 Pro" or
+    "Redmi Note 17 Pro 5G" -> the two Note 17 Pro 5G rows (not Pro Max).
+    """
+
+    name = (model or "").strip()
+
+    if brand and name.lower().startswith(brand.lower() + " "):
+        name = name[len(brand) + 1:].strip()
+
+    if not name:
+        return []
+
+    def _key(text: str) -> str:
+        return " ".join(text.lower().split()).removesuffix(" 5g")
+
+    # Escape LIKE wildcards in the customer-derived name.
+    pattern = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    query = (
+        get_supabase()
+        .table("products")
+        .select("brand, model, variant, price_inr")
+        .ilike("model", f"{pattern}%")
+    )
+
+    if brand:
+        query = query.ilike("brand", brand)
+
+    rows = query.limit(20).execute().data or []
+    return [row for row in rows if _key(row.get("model") or "") == _key(name)]

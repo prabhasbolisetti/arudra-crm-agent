@@ -7,9 +7,17 @@ from app.memory.conversation_manager import next_step
 from app.qualification.scoring import calculate_lead_score, timeline_bucket
 
 
+NOTE_17_PRO = [
+    {"brand": "Redmi", "model": "Note 17 Pro 5G", "variant": "8GB/128GB", "price_inr": 40999},
+    {"brand": "Redmi", "model": "Note 17 Pro 5G", "variant": "8GB/256GB", "price_inr": 43999},
+]
+
+
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
     monkeypatch.setattr(conversation_manager, "_conversations", {})
+    # No real catalogue lookups in tests.
+    monkeypatch.setattr(sales_agent, "variants_of_model", lambda brand, model: [])
 
 
 @pytest.mark.parametrize("message, expected", [
@@ -182,9 +190,10 @@ async def test_flow_answer_skips_search_once_product_chosen(monkeypatch):
 class Analysis:
     """Captures what the AI was given and returns a fixed analysis."""
 
-    def __init__(self, profile_update=None):
+    def __init__(self, profile_update=None, ends_conversation=False):
         self.calls = []
         self.profile_update = profile_update or {}
+        self.ends_conversation = ends_conversation
 
     async def __call__(self, **kwargs):
         from app.chains.intent_chain import SalesAnalysis
@@ -193,6 +202,7 @@ class Analysis:
         return SalesAnalysis(
             intent="purchase", business_scope="in_scope", reply="ok",
             profile_update=self.profile_update,
+            ends_conversation=self.ends_conversation,
         )
 
 
@@ -280,6 +290,107 @@ async def test_new_product_after_close_restarts_the_flow(monkeypatch):
     assert "flow_closed" not in profile
     assert "storage" not in profile
     assert next_step(profile) == "ask_variant"
+
+
+@pytest.mark.asyncio
+async def test_ai_thank_you_ends_the_chat_even_if_a_step_was_missed(monkeypatch):
+    # The real 26 Dec chat: the variant was picked by price ("41k dhi"),
+    # never saved, yet the AI sent the thank-you after "Cash ey".
+    conversation = conversation_manager.get_conversation("c1")
+    conversation["profile"].update({"brand": "Redmi", "model": "Redmi Note 17 Pro 5G"})
+    ai = Analysis(profile_update={"payment_method": "cash"}, ends_conversation=True)
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    result = await sales_agent.handle_message("c1", "Cash ey")
+
+    assert result["flow_closed_now"] is True
+    assert conversation["profile"]["flow_closed"] is True
+
+    # The "Ok" sign-off after that is not a second ending.
+    ai.profile_update = {}
+    result = await sales_agent.handle_message("c1", "Ok")
+    assert result["next_step"] == "after_close"
+    assert result["flow_closed_now"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("given, saved", [
+    ("41k dhi", None),
+    ("8GB + 128GB", "8GB/128GB"),
+])
+async def test_only_a_real_variant_is_saved(monkeypatch, given, saved):
+    conversation = conversation_manager.get_conversation("c1")
+    conversation["profile"].update({"brand": "Redmi", "model": "Note 17 Pro"})
+    ai = Analysis(profile_update={"storage": given})
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    await sales_agent.handle_message("c1", "41k dhi kavali")
+
+    assert conversation["profile"].get("storage") == saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message, ai_storage, saved", [
+    # The real chat: "41k" is the ₹40,999 variant, whatever the AI said.
+    ("41k dhi kavali", "8GB/256GB", "8GB/128GB"),
+    ("44000 dhi", None, "8GB/256GB"),
+    # No variant near ₹50k: the AI's answer stands.
+    ("50k budget", "8GB/256GB", "8GB/256GB"),
+])
+async def test_variant_picked_by_price(monkeypatch, message, ai_storage, saved):
+    conversation = conversation_manager.get_conversation("c1")
+    conversation["profile"].update({"brand": "Redmi", "model": "Note 17 Pro 5G"})
+    monkeypatch.setattr(sales_agent, "variants_of_model", lambda brand, model: NOTE_17_PRO)
+    ai = Analysis(profile_update={"storage": ai_storage} if ai_storage else {})
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    await sales_agent.handle_message("c1", message)
+
+    assert conversation["profile"].get("storage") == saved
+
+
+@pytest.mark.asyncio
+async def test_ai_is_told_the_variant_picked_by_price(monkeypatch):
+    conversation = conversation_manager.get_conversation("c1")
+    conversation["profile"].update({"brand": "Redmi", "model": "Note 17 Pro 5G"})
+    monkeypatch.setattr(sales_agent, "variants_of_model", lambda brand, model: NOTE_17_PRO)
+    ai = Analysis()
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    await sales_agent.handle_message("c1", "41k dhi kavali")
+
+    context = ai.calls[-1]["customer_context"]
+    assert context["preferences"]["storage"] == "8GB/128GB"
+    assert context["next_step"] == "ask_timeline_and_budget"
+
+
+@pytest.mark.asyncio
+async def test_chat_going_on_is_not_an_ending(monkeypatch):
+    conversation = conversation_manager.get_conversation("c1")
+    conversation["profile"].update({"brand": "Redmi", "model": "Note 17 Pro"})
+    ai = Analysis(ends_conversation=False)
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+
+    result = await sales_agent.handle_message("c1", "price entha?")
+
+    assert result["flow_closed_now"] is False
+
+
+@pytest.mark.asyncio
+async def test_no_ending_without_a_phone_discussed(monkeypatch):
+    ai = Analysis(ends_conversation=True)
+    monkeypatch.setattr(sales_agent, "analyze_sales_conversation", ai)
+    monkeypatch.setattr(sales_agent, "build_catalogue_context", _no_search)
+    conversation_manager.get_conversation("c1")["latest_intent"] = "greeting"
+
+    result = await sales_agent.handle_message("c1", "ok bye")
+
+    assert result["flow_closed_now"] is False
 
 
 @pytest.mark.asyncio

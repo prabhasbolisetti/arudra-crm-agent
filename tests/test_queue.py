@@ -640,7 +640,7 @@ async def test_thank_you_reply_ends_with_offers_buttons(
     assert whatsapp == []
     [(body, buttons)] = buttons_sent
     assert body.startswith("Reply to: cash")
-    assert "Mee Samsung Galaxy S25 FE ki" in body
+    assert "Arudra Mobiles nunchi mee Samsung Galaxy S25 FE ki" in body
     assert [b["id"] for b in buttons] == ["offers_yes", "offers_no"]
     assert all(len(b["title"]) <= 20 for b in buttons)
     assert db.offers_asked == 1

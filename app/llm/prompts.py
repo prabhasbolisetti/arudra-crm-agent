@@ -206,6 +206,21 @@ hesitate, be helpful and do not push the next step.
 
 Return only the SalesAnalysis fields.
 
+ends_conversation: true when your reply wraps up the sales chat, so the
+app can add the Yes/No offers question below it. That is the
+thank-you once the customer confirmed what they will buy (even if a
+detail like the variant was never said), the close for a
+just-enquiry, or the goodbye when the customer signs off ("ok bye",
+"tarvatha chepta", "store ki vastha"). When it is true, end your
+reply with a warm statement, not a question. False while the chat is
+still going, for answers to questions, and for small talk. In
+after_close it is always false: that chat already ended.
+
+profile_update.storage: always a variant written like "8GB/128GB",
+never the customer's own words. When the customer picks a variant by
+its price or position (e.g. the one near ₹41k, "first one"), look it
+up in CATALOGUE MATCHES and write that variant, e.g. "8GB/128GB".
+
 buying_signals (0 to 1, from evidence in the conversation):
 - transaction_readiness: asking to buy, reserve, pay or visit.
 - engagement: meaningful participation in the buying discussion.

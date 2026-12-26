@@ -28,7 +28,12 @@ class CustomerProfileUpdate(BaseModel):
     model: str | None = None
     storage: str | None = Field(
         default=None,
-        description="Chosen RAM/storage variant, e.g. '8GB/256GB' or '256GB'.",
+        description=(
+            "Chosen RAM/storage variant, always written like '8GB/128GB' "
+            "or '256GB', never the customer's own words. When they pick "
+            "by price or position, write the matching variant from "
+            "CATALOGUE MATCHES: 'the ₹40,999 one' -> '8GB/128GB'."
+        ),
     )
     color: str | None = None
     budget_min_inr: int | None = Field(default=None, ge=0)
@@ -105,6 +110,17 @@ class SalesAnalysis(BaseModel):
     )
 
     handoff_required: bool = False
+
+    ends_conversation: bool = Field(
+        default=False,
+        description=(
+            "True when this reply wraps up the sales chat: the thank-you "
+            "after the customer confirmed their purchase, the close for a "
+            "just-enquiry, or the goodbye when the customer signs off "
+            "('ok bye', 'tarvatha chepta', 'store ki vastha'). False while "
+            "the chat is still going, for questions, and for small talk."
+        ),
+    )
 
     reply: str = Field(
         description=(

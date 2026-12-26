@@ -25,10 +25,15 @@ def test_choice_of():
 
 
 def test_question_and_body_limit():
-    assert oc.question({"brand": "Redmi", "model": "A5"}).startswith("Mee Redmi A5 ki")
-    assert oc.question({}).startswith("Mee phone ki")
+    assert "Arudra Mobiles" in oc.question({})
+    assert "mee Redmi A5 ki" in oc.question({"brand": "Redmi", "model": "A5"})
+    # The brand is not repeated when the model already starts with it.
+    assert "mee Redmi Note 17 Pro 5G ki" in oc.question(
+        {"brand": "Redmi", "model": "Redmi Note 17 Pro 5G"}
+    )
+    assert "mee phone ki" in oc.question({})
     body = oc.with_question("x" * 2000, {})
-    assert len(body) <= oc.BODY_LIMIT and body.endswith("cheppamantara?")
+    assert len(body) <= oc.BODY_LIMIT and body.endswith("pampamantara?")
 
 
 def test_button_titles_fit_whatsapp_limit():

@@ -52,17 +52,25 @@ def buttons() -> list[dict]:
     return [{"id": key, "title": title} for key, title in BUTTON_TITLES.items()]
 
 
-def question(profile: dict | None) -> str:
-    profile = profile or {}
-    product = " ".join(
-        part for part in (profile.get("brand"), profile.get("model")) if part
-    ).strip()
+def _product_name(profile: dict) -> str:
+    """'Redmi Note 17 Pro', without repeating a brand the model already has."""
 
-    target = f"Mee {product} ki" if product else "Mee phone ki"
+    brand = (profile.get("brand") or "").strip()
+    model = (profile.get("model") or "").strip()
+
+    if brand and model.lower().startswith(brand.lower()):
+        return model
+
+    return " ".join(part for part in (brand, model) if part)
+
+
+def question(profile: dict | None) -> str:
+    product = _product_name(profile or {})
+    target = f"mee {product} ki" if product else "mee phone ki"
 
     return (
-        f"{target} price taggina leda manchi offer vachina, WhatsApp lo "
-        "cheppamantara?"
+        f"Arudra Mobiles nunchi {target} vache offers, price drop "
+        "updates WhatsApp lo pampamantara?"
     )
 
 

@@ -1,4 +1,5 @@
 
+import asyncio
 import logging
 import re
 import unicodedata
@@ -12,6 +13,7 @@ from app.memory.conversation_manager import (
     save_turn,
 )
 from app.qualification.scoring import calculate_lead_score, timeline_bucket
+from app.repositories.product_repository import variants_of_model
 from app.services.catalogue_context import (
     brands_from_message,
     budget_from_message,
@@ -137,6 +139,40 @@ def variant_from_message(message: str) -> str | None:
     if only_storage:
         return f"{only_storage}GB"
     return f"{terabytes}TB"
+
+
+# A price picks a variant when it is this close to the variant's price.
+VARIANT_PRICE_TOLERANCE = 0.03
+
+
+async def variant_by_price(brand: str | None, model: str | None, message: str) -> str | None:
+    """
+    The variant the customer picked by price ("41k dhi kavali" ->
+    the ₹40,999 variant), from the catalogue, not the AI's guess.
+    """
+
+    amount = budget_from_message(message)
+
+    if not amount or not model:
+        return None
+
+    try:
+        rows = await asyncio.to_thread(variants_of_model, brand, model)
+    except Exception:
+        logger.warning("Variant lookup by price failed", exc_info=True)
+        return None
+
+    close = [
+        row for row in rows
+        if row.get("price_inr")
+        and abs(row["price_inr"] - amount) <= row["price_inr"] * VARIANT_PRICE_TOLERANCE
+    ]
+
+    if not close:
+        return None
+
+    best = min(close, key=lambda row: abs(row["price_inr"] - amount))
+    return variant_from_message(best.get("variant") or "")
 
 
 def message_hints(message: str) -> dict:
@@ -289,6 +325,19 @@ async def handle_message(
 
     hints = message_hints(message)
 
+    # A variant picked by price ("41k dhi kavali") is looked up in the
+    # catalogue before the AI writes its reply, so the reply names the
+    # right variant.
+    price_variant = None
+
+    if profile.get("model") and not profile.get("storage"):
+        price_variant = await variant_by_price(
+            profile.get("brand"), profile.get("model"), message,
+        )
+
+        if price_variant:
+            profile["storage"] = price_variant
+
     # Closest products from the Supabase catalogue for this message
     # and the customer's known preferences and budget. Skipped for a
     # pure buying-flow answer once a product is chosen.
@@ -311,7 +360,8 @@ async def handle_message(
 
     # Already thanked: never repeat the closing message. A phone or
     # brand named after that starts a fresh enquiry instead.
-    if step in CLOSING_STEPS and profile.get(FLOW_CLOSED):
+    # This also covers a chat the AI closed before every step was done.
+    if profile.get(FLOW_CLOSED):
         step = "new_enquiry" if brands_from_message(message) else "after_close"
 
     customer_context["next_step"] = step
@@ -363,6 +413,36 @@ async def handle_message(
         if budget:
             profile_updates["budget_max_inr"] = budget
 
+    # The variant is kept only as a real variant ("8GB/128GB"), never
+    # the customer's words such as "41k dhi".
+    if profile_updates.get("storage"):
+        variant = variant_from_message(profile_updates["storage"])
+
+        if variant:
+            profile_updates["storage"] = variant
+        else:
+            profile_updates.pop("storage")
+
+    # A new model and its price in one message ("Note 17 Pro 41k dhi"):
+    # the variant comes from the catalogue too.
+    model_update = profile_updates.get("model")
+    model_changed = bool(model_update) and (
+        model_update.strip().lower() != (profile.get("model") or "").strip().lower()
+    )
+
+    if model_changed:
+        by_price = await variant_by_price(
+            profile_updates.get("brand") or profile.get("brand"),
+            model_update,
+            message,
+        )
+
+        if by_price:
+            profile_updates["storage"] = by_price
+    elif price_variant:
+        # This message's price match beats the AI's guess.
+        profile_updates["storage"] = price_variant
+
     # A name the customer typed; dropped if it does not look like one.
     name_update = clean_customer_name(profile_updates.pop("customer_name", None))
 
@@ -374,12 +454,27 @@ async def handle_message(
         profile_updates,
     )
 
-    # This reply was the thank-you / enquiry close (and the customer did
-    # not switch product in the same message).
-    flow_closed_now = (
+    # This reply ends the chat when the buying flow is complete (the
+    # thank-you or enquiry close), or when the AI says its reply wraps
+    # the chat up, e.g. a thank-you before every detail was collected
+    # or the customer signing off. Never again once the chat has
+    # closed (a new product clears FLOW_CLOSED), and only for a
+    # customer who talked about a phone.
+    checklist_closed = (
         step in CLOSING_STEPS
         and next_step(conversation["profile"]) in CLOSING_STEPS
     )
+    ai_closed = (
+        bool(getattr(analysis, "ends_conversation", False))
+        and analysis.business_scope != "out_of_scope"
+        and step != "after_close"
+        and not conversation["profile"].get(FLOW_CLOSED)
+        and bool(
+            conversation["profile"].get("brand")
+            or conversation["profile"].get("model")
+        )
+    )
+    flow_closed_now = checklist_closed or ai_closed
     if flow_closed_now:
         conversation["profile"][FLOW_CLOSED] = True
 
