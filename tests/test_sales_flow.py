@@ -425,3 +425,23 @@ def test_variant_answer_moves_straight_to_thank_you_when_rest_known():
     hints = sales_agent.message_hints("8/256 adhe kavali")
 
     assert next_step({**profile, **hints}) == "close_thank_you"
+
+
+def test_same_search_text_reuses_the_embedding(monkeypatch):
+    from app.services import embedding_service
+
+    calls = []
+
+    def fake_embedding(text):
+        calls.append(text)
+        return [0.1, 0.2]
+
+    embedding_service._cached_query_embedding.cache_clear()
+    monkeypatch.setattr(embedding_service, "generate_embedding", fake_embedding)
+
+    first = embedding_service.embed_query("Redmi Note 17 Pro")
+    second = embedding_service.embed_query("  redmi   note 17 pro ")
+
+    assert first == second == [0.1, 0.2]
+    assert len(calls) == 1
+    embedding_service._cached_query_embedding.cache_clear()

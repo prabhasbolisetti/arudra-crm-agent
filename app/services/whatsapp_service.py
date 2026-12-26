@@ -20,7 +20,12 @@ def _get_client() -> httpx.AsyncClient:
     loop = asyncio.get_running_loop()
 
     if _client is None or _client.is_closed or _client_loop is not loop:
-        _client = httpx.AsyncClient(timeout=20)
+        # Idle connections stay open for 2 minutes (httpx default: 5 s),
+        # so a reply after a customer's pause skips a new TLS handshake.
+        _client = httpx.AsyncClient(
+            timeout=20,
+            limits=httpx.Limits(keepalive_expiry=120),
+        )
         _client_loop = loop
 
     return _client

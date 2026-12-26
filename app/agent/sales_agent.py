@@ -141,6 +141,10 @@ def variant_from_message(message: str) -> str | None:
     return f"{terabytes}TB"
 
 
+async def _nothing(value=None):
+    return value
+
+
 # A price picks a variant when it is this close to the variant's price.
 VARIANT_PRICE_TOLERANCE = 0.03
 
@@ -325,33 +329,30 @@ async def handle_message(
 
     hints = message_hints(message)
 
-    # A variant picked by price ("41k dhi kavali") is looked up in the
-    # catalogue before the AI writes its reply, so the reply names the
-    # right variant.
-    price_variant = None
-
-    if profile.get("model") and not profile.get("storage"):
-        price_variant = await variant_by_price(
-            profile.get("brand"), profile.get("model"), message,
-        )
-
-        if price_variant:
-            profile["storage"] = price_variant
-
     # Closest products from the Supabase catalogue for this message
     # and the customer's known preferences and budget. Skipped for a
     # pure buying-flow answer once a product is chosen.
     returning_greeting = is_greeting(message) and profile.get("model")
-
-    if not returning_greeting and (
+    search_catalogue = not returning_greeting and (
         needs_catalogue(message, hints) or not profile.get("model")
-    ):
-        catalogue_context = await build_catalogue_context(
-            message=message,
-            profile=conversation["profile"],
-        )
-    else:
-        catalogue_context = FLOW_ONLY_CONTEXT
+    )
+
+    # A variant picked by price ("41k dhi kavali") is looked up before
+    # the AI writes its reply, so the reply names the right variant.
+    look_up_variant = bool(profile.get("model") and not profile.get("storage"))
+
+    # Both lookups run at the same time.
+    price_variant, catalogue_context = await asyncio.gather(
+        variant_by_price(profile.get("brand"), profile.get("model"), message)
+        if look_up_variant
+        else _nothing(),
+        build_catalogue_context(message=message, profile=dict(profile))
+        if search_catalogue
+        else _nothing(FLOW_ONLY_CONTEXT),
+    )
+
+    if price_variant:
+        profile["storage"] = price_variant
 
     # next_step also counts clear answers in this message ("eeroju",
     # "66k", "cash"), so the reply moves straight to the next step.

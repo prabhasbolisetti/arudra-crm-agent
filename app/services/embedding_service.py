@@ -185,8 +185,16 @@ def embed_product(product: dict) -> List[float]:
 def embed_query(query: str) -> List[float]:
     """
     Generate embedding for a customer search query.
+
+    The same search text (ignoring case and spacing) reuses the earlier
+    embedding, which saves a Gemini call of about half a second.
     """
 
-    query_text = build_query_embedding_text(query)
+    key = " ".join((query or "").lower().split())
 
-    return generate_embedding(query_text)
+    return list(_cached_query_embedding(key))
+
+
+@lru_cache(maxsize=1024)
+def _cached_query_embedding(key: str) -> tuple[float, ...]:
+    return tuple(generate_embedding(build_query_embedding_text(key)))

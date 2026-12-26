@@ -202,16 +202,28 @@ async def _get_pending_messages(
     redis: ArqRedis,
     conversation_id: str,
 ) -> list[dict]:
-    watermark = await _get_watermark(redis, conversation_id)
+    # The watermark and the newest recent messages are read at the same
+    # time (one database round trip instead of two in a row), then the
+    # messages already answered are dropped. The result is the same: the
+    # newest unanswered messages, at most MAX_BATCH_MESSAGES.
     since = datetime.now(timezone.utc) - MAX_MESSAGE_AGE
 
-    after = max(watermark, since) if watermark else since
-
-    return await get_inbound_messages(
-        conversation_id,
-        after=after,
-        limit=MAX_BATCH_MESSAGES,
+    watermark, recent = await asyncio.gather(
+        _get_watermark(redis, conversation_id),
+        get_inbound_messages(
+            conversation_id,
+            after=since,
+            limit=MAX_BATCH_MESSAGES,
+        ),
     )
+
+    if not watermark:
+        return recent
+
+    return [
+        item for item in recent
+        if (_parse_time(item.get("created_at")) or since) > watermark
+    ]
 
 
 async def _load_state(conversation_id: str) -> dict | Exception | None:

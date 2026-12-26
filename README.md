@@ -270,7 +270,7 @@
    | `SUPABASE_URL` | yes | | Supabase project URL |
    | `SUPABASE_SECRET_KEY` | yes | | Supabase secret key (server only) |
    | `REDIS_URL` | | `redis://localhost:6379/0` | Redis connection |
-   | `QUEUE_DEBOUNCE_SECONDS` | | `0.5` | Wait to batch quick messages |
+   | `QUEUE_DEBOUNCE_SECONDS` | | `0.3` | Wait to batch quick messages |
    | `TYPING_DELAY_SECONDS` | | `1.0` | For a greeting only: show "typing..." if the reply is not ready after this |
    | `QUEUE_MAX_TRIES` | | `4` | Attempts per job |
    | `WORKER_MAX_JOBS` | | `10` | Conversations processed at once per worker |

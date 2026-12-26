@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     REDIS_URL: SecretStr = SecretStr("redis://localhost:6379/0")
     # Seconds to wait before processing, so quick messages from one
     # customer are answered together.
-    QUEUE_DEBOUNCE_SECONDS: float = Field(default=0.5, ge=0, le=10)
+    QUEUE_DEBOUNCE_SECONDS: float = Field(default=0.3, ge=0, le=10)
     # The webhook shows "typing..." right after the blue ticks. For a
     # greeting (normally answered instantly) the worker shows it only if
     # the reply is not ready after this many seconds.
